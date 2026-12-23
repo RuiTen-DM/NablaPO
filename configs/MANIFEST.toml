@@ -344,3 +344,9 @@ path = "r1/joint_robust.toml"
 source = "configs/r1/joint.toml plus actuator randomisation and pushes in tracking episodes and a wider friction range (this fork)"
 approved_by = "pending"
 approved = "pending"
+
+[[config]]
+path = "r1/joint_walk.toml"
+source = "configs/r1/joint_robust.toml with per-joint pose widths of Unitree's R1 velocity task (unitree_rl_mjlab), a level pelvis and a 0.6 s gait period in the walking reward (this fork)"
+approved_by = "pending"
+approved = "pending"

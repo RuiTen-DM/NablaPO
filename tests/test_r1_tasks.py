@@ -89,6 +89,36 @@ def test_pushes_in_tracking_episodes(env):
             assert (np.asarray(s2.xi.timers[:, 1]) >= 150).all()
 
 
+def test_walk_style_terms():
+    """joint_walk.toml: the pose and pelvis terms are 1 at the standing pose, fall with a forearm twist and a pelvis
+    roll that the torso does not show, and are 0 at a zero command; the options are off in joint_robust.toml."""
+    from nablapo.tasks.joystick.env import JoystickEnv
+    old = joystick_config(load_config(CFG, extensions=False).task)
+    assert old.reward.v_pose_walk == old.reward.v_upright_pelvis == 0 and old.commands.cadence == ()
+    cfg = joystick_config(load_config(CFG.with_name("joint_walk.toml"), extensions=False).task)
+    e = JoystickEnv(cfg, None)
+    s = e.reset(jax.random.PRNGKey(0), jnp.int32(0))
+    n = e._jn.index
+    roll = 0.1
+    twist = e.q_stand.at[7 + n("left_wrist_roll_joint")].add(1.0)
+    rock = e.q_stand.at[3:7].set(jnp.array([np.cos(roll / 2), np.sin(roll / 2), 0, 0])).at[
+        7 + n("waist_roll_joint")].add(-roll)
+
+    def terms(q, cmd):
+        x = s._replace(dx=e._post(e.mx, s.dx.replace(qpos=q, qvel=jnp.zeros(30))),
+                       xi=s.xi._replace(cmd=jnp.array(cmd), mult=jnp.ones(3)))
+        return e.term_values(x, x, jnp.zeros(24))
+    f = jax.jit(terms)
+    go = [0.5, 0.0, 0.0]
+    a, b, c, z = f(e.q_stand, go), f(twist, go), f(rock, go), f(e.q_stand, [0.0, 0.0, 0.0])
+    np.testing.assert_allclose([a["v_pose_walk"], a["v_upright_pelvis"]], 1.0, atol=1e-5)
+    np.testing.assert_allclose(b["v_pose_walk"], np.exp(-(1.0 / 0.1) ** 2 / 24), rtol=1e-3)
+    np.testing.assert_allclose(c["v_upright_pelvis"], np.exp(-np.sin(roll) ** 2 / 0.1 ** 2), rtol=1e-3)
+    assert c["v_upright"] > 0.999 and z["v_pose_walk"] == z["v_upright_pelvis"] == 0.0
+    np.testing.assert_allclose(float(e.goal(s._replace(xi=s.xi._replace(cmd=jnp.array(go), mult=jnp.ones(3))))[5]), 0.0,
+                               atol=1e-5)  # the cadence input is centred at the given table
+
+
 def test_mirror(env):
     s = _states(env, 1.0)
     h, g = jax.vmap(env.policy_obs)(s, jax.random.split(jax.random.PRNGKey(0), len(s.ep)))

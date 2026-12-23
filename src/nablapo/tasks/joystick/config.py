@@ -17,14 +17,21 @@ class JoystickReward:
     v_lin_fine: float = opt(0.0, "exp(-|c_xy - v|^2 / s_v^2), s_v = min(0.03 + 0.25 |c_xy|, 0.08); v = the velocity averaged over "
                                  "the last stride period on steady rows (JoystickTerms.steady_strides), else the instantaneous one",
                             bitwise=True)
-    v_yaw: float = opt(0.0, "exp(-(c_wz - w_z)^2 / 0.3^2): yaw rate (world z) against the command", bitwise=True)
-    v_yaw_fine: float = opt(0.0, "exp(-(c_wz - w_z)^2 / s_w^2), s_w = min(0.05 + 0.25 |c_wz|, 0.1)", bitwise=True)
+    v_yaw: float = opt(0.0, "exp(-(c_wz - w_z)^2 / s^2): yaw rate (world z) against the command, s = yaw_sigma walking, 0.3 at "
+                             "zero command", bitwise=True)
+    v_yaw_fine: float = opt(0.0, "exp(-(c_wz - w_z)^2 / s_w^2), s_w = min(a + b |c_wz|, c) walking, (a, b, c) = yaw_fine_sigma; "
+                                  "0.05 at zero command", bitwise=True)
     v_upright: float = opt(0.0, "exp(-|g_xy|^2 / 0.15^2), g = gravity in the torso frame", bitwise=True)
     v_height: float = opt(0.0, "exp(-(z - z_stand)^2 / 0.08^2): pelvis height against the standing pose", bitwise=True)
     v_pose_upper: float = opt(0.0, "exp(-mean_upper (q - q0)^2 / 0.25^2) over the waist and arm joints (rows given by "
                                    "JoystickTerms.pose_upper_rows)", bitwise=True)
     v_pose_leg: float = opt(0.0, "exp(-mean_leg (q - q0)^2 / s^2) over the leg joints, s = 0.15 at zero command, 0.5 "
                                  "walking", bitwise=True)
+    v_pose_walk: float = opt(0.0, "walking rows: exp(-mean_j ((q_j - q0_j) / s_j)^2) over every joint, s = pose_walk_std",
+                             bitwise=True)
+    v_upright_pelvis: float = opt(0.0, "walking rows: exp(-|g_xy|^2 / upright_pelvis_sigma^2), g = gravity in the pelvis "
+                                       "frame (v_upright reads the torso, which the waist can keep upright over a rocking "
+                                       "pelvis)", bitwise=True)
     v_slip: float = opt(0.0, "sum_feet contact x |v_foot,xy|^2 (contact: the sole within swing_low of the floor)",
                         bitwise=True)
     v_clear: float = opt(0.0, "walking rows: m sum_feet relu(h* - z_foot)^2 |v_foot,xy|, h* = the gait's lift target, "
@@ -68,6 +75,16 @@ class JoystickTerms:
                                 min=0.0, bitwise=True)
     pose_upper_rows: str = opt("all", "rows of v_pose_upper: all, or standing (zero command) only",
                                choices=("all", "standing"), bitwise=True)
+    pose_walk_std: tuple[float, ...] = opt((0.5, 0.15, 0.15, 0.5, 0.15, 0.1, 0.15, 0.1, 0.15, 0.1, 0.1, 0.1, 0.1),
+                                           "v_pose_walk: widths s (rad) for hip pitch, roll, yaw, knee, ankle pitch, roll, "
+                                           "waist yaw, waist roll / pitch, shoulder pitch, roll, yaw, elbow, wrist (default: "
+                                           "the walking widths of Unitree's R1 velocity task, unitree_rl_mjlab)",
+                                           min=1e-3, bitwise=True)
+    upright_pelvis_sigma: float = opt(0.1, "v_upright_pelvis: kernel width (0.1: 5.7 degrees)", min=1e-3, bitwise=True)
+    yaw_sigma: float = opt(0.3, "v_yaw: kernel width on walking rows (rad/s)", min=1e-3, bitwise=True)
+    yaw_fine_sigma: tuple[float, ...] = opt((0.05, 0.25, 0.1), "v_yaw_fine: (a rad/s, b, c rad/s) of the kernel width on "
+                                                               "walking rows; a small a rewards a pelvis that does not "
+                                                               "yaw within a stride", min=0.0, bitwise=True)
     sep_min: float = opt(0.13, "v_sep: smallest lateral ankle spacing without penalty (m)", min=0.0, bitwise=True)
     arm_body_margin: float = opt(0.04, "v_arm_body: margin m (m)", min=1e-3, bitwise=True)
     arm_env_ymax: float = opt(0.26, "v_arm_env: outward hand offset without penalty (m)", bitwise=True)
@@ -99,6 +116,10 @@ class JoystickCommands:
                         bitwise=True)
     hold_steps: tuple[int, ...] = opt((100, 300), "control steps a command is held, uniform in [lo, hi)", min=1,
                                       bitwise=True)
+    cadence: tuple[float, ...] = opt((), "cadence (steps/s) at the gait speeds 0.05, 0.25, 0.35, 0.72 and 1.1 m/s in place of "
+                                         "the human table of joystick.gait (empty: the table)", min=0.0, bitwise=True)
+    lift: tuple[float, ...] = opt((), "swing lift target (m) at the gait speeds 0.05, 0.15, 0.25, 0.35 and 0.5 m/s in place "
+                                      "of the table of joystick.gait (empty: the table)", min=0.0, bitwise=True)
     p_gait_default: float = opt(1.0, "share of command segments with the table gait; the others scale cadence, lift "
                                      "and double support by log-uniform multipliers (gait_mult)", min=0.0, max=1.0,
                                 bitwise=True)

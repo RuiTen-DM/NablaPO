@@ -22,11 +22,11 @@ from nablapo.policy import load  # noqa: E402  (NumPy only)
 DT, HIST, FUTURE = 0.02, 10, 10
 SCALE_DQ, SCALE_W = 0.2, 0.5
 CMD_SCALE = np.array([1.0, 2.0, 1.0])
-# nablapo.tasks.joystick.gait (checked against it by tests/test_r1_deploy.py)
-CAD_V, CAD = [0.05, 0.25, 0.35, 0.72, 1.1], [1.95, 1.95, 1.8, 1.75, 2.05]
-DBL_V, DBL = [0.1, 0.3, 0.5, 0.8], [0.22, 0.18, 0.12, 0.05]
-LIFT_V, LIFT = [0.05, 0.15, 0.25, 0.35, 0.5], [0.025, 0.03, 0.06, 0.085, 0.10]
-NORM = ((1.9, 0.3), (0.07, 0.03), (0.15, 0.1))
+# nablapo.tasks.joystick.gait (checked against it by tests/test_r1_deploy.py), for policies exported before their spec had it
+GAIT = {"yaw_v": 0.25, "cadence": [[0.05, 0.25, 0.35, 0.72, 1.1], [1.95, 1.95, 1.8, 1.75, 2.05], [1.3, 2.6]],
+        "lift": [[0.05, 0.15, 0.25, 0.35, 0.5], [0.025, 0.03, 0.06, 0.085, 0.10], [0.025, 0.15]],
+        "double_support": [[0.1, 0.3, 0.5, 0.8], [0.22, 0.18, 0.12, 0.05], [0.02, 0.4]],
+        "norm": [[1.9, 0.3], [0.07, 0.03], [0.15, 0.1]]}
 
 
 @dataclass
@@ -67,10 +67,10 @@ def yaw_quat(a):
     return np.array([np.cos(a / 2), 0.0, 0.0, np.sin(a / 2)])
 
 
-def gait_targets(cmd):
-    v = np.hypot(cmd[0], cmd[1]) + 0.25 * abs(cmd[2])
-    return (np.clip(np.interp(v, CAD_V, CAD), 1.3, 2.6), np.clip(np.interp(v, LIFT_V, LIFT), 0.025, 0.15),
-            np.clip(np.interp(v, DBL_V, DBL), 0.02, 0.4))
+def gait_targets(cmd, gait=GAIT):
+    """(cadence steps/s, lift m, double-support share) of a velocity command."""
+    v = np.hypot(cmd[0], cmd[1]) + gait["yaw_v"] * abs(cmd[2])
+    return tuple(np.clip(np.interp(v, x, y), *lim) for x, y, lim in (gait[k] for k in ("cadence", "lift", "double_support")))
 
 
 class Controller:
@@ -85,6 +85,7 @@ class Controller:
         self.pol = load(policy_dir)
         s = self.pol.spec
         r = s["robot"]
+        self.gait = s.get("command", {}).get("gait", GAIT)
         self.joints = r["joint_names"]
         self.nu = len(self.joints)
         self.kp, self.kd = np.asarray(r["kp"], float), np.asarray(r["kd"], float)
@@ -155,10 +156,10 @@ class Controller:
         if self.mode == "walk":
             on = float(np.abs(self.cmd).sum() > 1e-6)
             a = 2 * np.pi * self.phase
-            t = gait_targets(self.cmd)
+            t = gait_targets(self.cmd, self.gait)
             g[self.g_track:self.g_track + 3] = self.cmd * CMD_SCALE
             g[self.g_track + 3:self.g_track + 5] = on * np.sin(a), on * np.cos(a)
-            g[self.g_track + 5:self.g_track + 8] = [on * (x - c) / k for x, (c, k) in zip(t, NORM)]
+            g[self.g_track + 5:self.g_track + 8] = [on * (x - c) / k for x, (c, k) in zip(t, self.gait["norm"])]
             g[-1] = 1.0
             return g
         p, n = self.perf, len(self.perf["feat"])
@@ -208,7 +209,7 @@ class Controller:
             self.cmd = self.cmd + np.clip(self.target_cmd - self.cmd, -step, step)
             self.cmd[np.abs(self.cmd) < 1e-3] = 0.0
             on = np.abs(self.cmd).sum() > 1e-6
-            self.phase = (self.phase + DT * gait_targets(self.cmd)[0] / 2.0) % 1.0 if on else 0.0
+            self.phase = (self.phase + DT * gait_targets(self.cmd, self.gait)[0] / 2.0) % 1.0 if on else 0.0
         elif self.t >= len(self.perf["feat"]) - 1:
             self._enter = ("walk", None)
         return out

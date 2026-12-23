@@ -19,8 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "deploy" / "r1"))
 
 
-@pytest.fixture(scope="module")
-def setup():
+@pytest.fixture(scope="module", params=["joint.toml", "joint_walk.toml"])
+def setup(request):
     import make_performance as mp
     from nablapo.tasks.joint.env import JointEnv
     from nablapo.tasks.joystick.env import JoystickEnv
@@ -48,7 +48,7 @@ def setup():
     f = lambda x: x.astype(np.float32)  # noqa: E731
     lib = motion.MotionLibrary(f(q), f(v), f(pos), f(quat), f(0 * pos), f(0 * pos), np.full(F, F - 1), ["a"],
                                np.array([0]), 50.0, R.bodies, {})
-    cfg = load_config(ROOT / "configs" / "r1" / "joint.toml", extensions=False).task
+    cfg = load_config(ROOT / "configs" / "r1" / request.param, extensions=False).task
     cfg = dataclasses.replace(cfg, dr=g1dr.off(cfg.dr))
     js = JoystickEnv(joystick_config(cfg), None)
     env = JointEnv(TrackingEnv(lib, tracking_config(cfg), None), js, 0.5, 50)
@@ -135,8 +135,12 @@ def test_performance_features(setup):
 
 def test_gait_tables():
     import controller
+    assert controller.GAIT == gait.DEFAULT.spec()  # policies exported before the spec had the tables
+    quick = gait.tables((3.0, 3.1, 3.2, 3.3, 3.4), (0.04, 0.045, 0.05, 0.06, 0.07))
     for c in ([0.1, 0, 0], [0.5, -0.2, 0.4], [0, 0, 1.0], [1.2, 0.3, -1]):
-        np.testing.assert_allclose(controller.gait_targets(np.array(c)), gait.targets(jnp.array(c), jnp.ones(3)), rtol=1e-5)
+        for tab in (gait.DEFAULT, quick):
+            np.testing.assert_allclose(controller.gait_targets(np.array(c), tab.spec()),
+                                       gait.targets(jnp.array(c), jnp.ones(3), tab), rtol=1e-5)
 
 
 def test_state_machine_and_safety(setup, monkeypatch):

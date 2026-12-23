@@ -99,6 +99,7 @@ class JoystickTask(Task):
                         "control_range": [np.asarray(env.ctrl_lo).tolist(), np.asarray(env.ctrl_hi).tolist()]},
             "command": {"vx": list(c.vx), "vy": list(c.vy), "wz": list(c.wz), "scale": [1.0, 2.0, 1.0],
                         "clock": "phase += dt / T while the command is nonzero, 0 otherwise; T = 2 / cadence of "
-                                 "nablapo.tasks.joystick.gait.targets with gait multipliers 1"},
+                                 "nablapo.tasks.joystick.gait.targets with gait multipliers 1 and the tables of `gait`",
+                        "gait": env.gait.spec()},
             "library_version": __version__,
         }

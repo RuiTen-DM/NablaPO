@@ -11,6 +11,10 @@ possible.
   and controller in `deploy/r1/` (not yet run on a robot).
 - `task.tracking.ctrl_dr` (PD-gain scale and actuation delay in tracking episodes of the joint task) and
   `task.tracking.push_scale`. Off by default; existing configs are unchanged.
+- Joystick task: the walking-pose reward `v_pose_walk` (per-joint widths `pose_walk_std`), `v_upright_pelvis`, the
+  widths `yaw_sigma` and `yaw_fine_sigma` of the yaw-rate rewards, and `commands.cadence` / `commands.lift` in place of
+  the gait tables. Off by default; existing configs are unchanged. Exported policies carry their gait tables
+  (`command.gait` in `policy_spec.json`). `configs/r1/joint_walk.toml` uses them.
 
 ## 0.1.1
 

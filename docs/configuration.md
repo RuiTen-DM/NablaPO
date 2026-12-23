@@ -186,11 +186,17 @@ layer that set each key) into its output directory.
 | `task.joystick.commands.p_axis_zero` | `0.3` | yes | probability that each axis of a nonzero command is zero. |
 | `task.joystick.commands.p_tiny` | `0.0` | yes | share of tiny one-axis commands (0.03-0.1 m/s or 0.05-0.2 rad/s). |
 | `task.joystick.commands.hold_steps` | `[100, 300]` | yes | control steps a command is held, uniform in [lo, hi). |
+| `task.joystick.commands.cadence` | `[]` | yes | cadence (steps/s) at the gait speeds 0.05, 0.25, 0.35, 0.72 and 1.1 m/s in place of the human table of joystick.gait (empty: the table). |
+| `task.joystick.commands.lift` | `[]` | yes | swing lift target (m) at the gait speeds 0.05, 0.15, 0.25, 0.35 and 0.5 m/s in place of the table of joystick.gait (empty: the table). |
 | `task.joystick.commands.p_gait_default` | `1.0` | yes | share of command segments with the table gait; the others scale cadence, lift and double support by log-uniform multipliers (gait_mult). |
 | `task.joystick.commands.gait_mult` | `[0.75, 1.3, 0.6, 1.6, 0.3, 2.0]` | yes | ranges of the cadence, lift and double-support multipliers (lo, hi pairs). |
 | `task.joystick.terms.swing_low` | `0.01` | yes | contact test: a foot is in contact while the lowest point of its sole capsules is below this height (m), smoothed over 3 mm. |
 | `task.joystick.terms.steady_strides` | `1.0` | yes | v_lin_fine reads the velocity averaged over the last stride period once the command has been held this many stride periods (the displacement over one stride period / its time). |
 | `task.joystick.terms.pose_upper_rows` | `"all"` | yes | rows of v_pose_upper: all, or standing (zero command) only. Choices: all, standing. |
+| `task.joystick.terms.pose_walk_std` | `[0.5, 0.15, 0.15, 0.5, 0.15, 0.1, 0.15, 0.1, 0.15, 0.1, 0.1, 0.1, 0.1]` | yes | v_pose_walk: widths s (rad) for hip pitch, roll, yaw, knee, ankle pitch, roll, waist yaw, waist roll / pitch, shoulder pitch, roll, yaw, elbow, wrist (default: the walking widths of Unitree's R1 velocity task, unitree_rl_mjlab). |
+| `task.joystick.terms.upright_pelvis_sigma` | `0.1` | yes | v_upright_pelvis: kernel width (0.1: 5.7 degrees). |
+| `task.joystick.terms.yaw_sigma` | `0.3` | yes | v_yaw: kernel width on walking rows (rad/s). |
+| `task.joystick.terms.yaw_fine_sigma` | `[0.05, 0.25, 0.1]` | yes | v_yaw_fine: (a rad/s, b, c rad/s) of the kernel width on walking rows; a small a rewards a pelvis that does not yaw within a stride. |
 | `task.joystick.terms.sep_min` | `0.13` | yes | v_sep: smallest lateral ankle spacing without penalty (m). |
 | `task.joystick.terms.arm_body_margin` | `0.04` | yes | v_arm_body: margin m (m). |
 | `task.joystick.terms.arm_env_ymax` | `0.26` | yes | v_arm_env: outward hand offset without penalty (m). |
@@ -203,12 +209,14 @@ layer that set each key) into its output directory.
 | `task.joystick.terms.sat_frac` | `0.8` | yes | sat: share of the effort limit without penalty. |
 | `task.joystick.reward.v_lin` | `0.0` | yes | exp(-|c_xy - v_xy|^2 / 0.25^2): planar pelvis velocity (heading frame) against the command. |
 | `task.joystick.reward.v_lin_fine` | `0.0` | yes | exp(-|c_xy - v|^2 / s_v^2), s_v = min(0.03 + 0.25 |c_xy|, 0.08); v = the velocity averaged over the last stride period on steady rows (JoystickTerms.steady_strides), else the instantaneous one. |
-| `task.joystick.reward.v_yaw` | `0.0` | yes | exp(-(c_wz - w_z)^2 / 0.3^2): yaw rate (world z) against the command. |
-| `task.joystick.reward.v_yaw_fine` | `0.0` | yes | exp(-(c_wz - w_z)^2 / s_w^2), s_w = min(0.05 + 0.25 |c_wz|, 0.1). |
+| `task.joystick.reward.v_yaw` | `0.0` | yes | exp(-(c_wz - w_z)^2 / s^2): yaw rate (world z) against the command, s = yaw_sigma walking, 0.3 at zero command. |
+| `task.joystick.reward.v_yaw_fine` | `0.0` | yes | exp(-(c_wz - w_z)^2 / s_w^2), s_w = min(a + b |c_wz|, c) walking, (a, b, c) = yaw_fine_sigma; 0.05 at zero command. |
 | `task.joystick.reward.v_upright` | `0.0` | yes | exp(-|g_xy|^2 / 0.15^2), g = gravity in the torso frame. |
 | `task.joystick.reward.v_height` | `0.0` | yes | exp(-(z - z_stand)^2 / 0.08^2): pelvis height against the standing pose. |
 | `task.joystick.reward.v_pose_upper` | `0.0` | yes | exp(-mean_upper (q - q0)^2 / 0.25^2) over the waist and arm joints (rows given by JoystickTerms.pose_upper_rows). |
 | `task.joystick.reward.v_pose_leg` | `0.0` | yes | exp(-mean_leg (q - q0)^2 / s^2) over the leg joints, s = 0.15 at zero command, 0.5 walking. |
+| `task.joystick.reward.v_pose_walk` | `0.0` | yes | walking rows: exp(-mean_j ((q_j - q0_j) / s_j)^2) over every joint, s = pose_walk_std. |
+| `task.joystick.reward.v_upright_pelvis` | `0.0` | yes | walking rows: exp(-|g_xy|^2 / upright_pelvis_sigma^2), g = gravity in the pelvis frame (v_upright reads the torso, which the waist can keep upright over a rocking pelvis). |
 | `task.joystick.reward.v_slip` | `0.0` | yes | sum_feet contact x |v_foot,xy|^2 (contact: the sole within swing_low of the floor). |
 | `task.joystick.reward.v_clear` | `0.0` | yes | walking rows: m sum_feet relu(h* - z_foot)^2 |v_foot,xy|, h* = the gait's lift target, m = clip(|c_xy| / 0.3 + |c_wz| / 0.6, 0, 1). |
 | `task.joystick.reward.v_flight` | `0.0` | yes | prod_feet (1 - contact): both feet off the floor. |
@@ -265,11 +273,17 @@ layer that set each key) into its output directory.
 | `task.commands.p_axis_zero` | `0.3` | yes | probability that each axis of a nonzero command is zero. |
 | `task.commands.p_tiny` | `0.0` | yes | share of tiny one-axis commands (0.03-0.1 m/s or 0.05-0.2 rad/s). |
 | `task.commands.hold_steps` | `[100, 300]` | yes | control steps a command is held, uniform in [lo, hi). |
+| `task.commands.cadence` | `[]` | yes | cadence (steps/s) at the gait speeds 0.05, 0.25, 0.35, 0.72 and 1.1 m/s in place of the human table of joystick.gait (empty: the table). |
+| `task.commands.lift` | `[]` | yes | swing lift target (m) at the gait speeds 0.05, 0.15, 0.25, 0.35 and 0.5 m/s in place of the table of joystick.gait (empty: the table). |
 | `task.commands.p_gait_default` | `1.0` | yes | share of command segments with the table gait; the others scale cadence, lift and double support by log-uniform multipliers (gait_mult). |
 | `task.commands.gait_mult` | `[0.75, 1.3, 0.6, 1.6, 0.3, 2.0]` | yes | ranges of the cadence, lift and double-support multipliers (lo, hi pairs). |
 | `task.terms.swing_low` | `0.01` | yes | contact test: a foot is in contact while the lowest point of its sole capsules is below this height (m), smoothed over 3 mm. |
 | `task.terms.steady_strides` | `1.0` | yes | v_lin_fine reads the velocity averaged over the last stride period once the command has been held this many stride periods (the displacement over one stride period / its time). |
 | `task.terms.pose_upper_rows` | `"all"` | yes | rows of v_pose_upper: all, or standing (zero command) only. Choices: all, standing. |
+| `task.terms.pose_walk_std` | `[0.5, 0.15, 0.15, 0.5, 0.15, 0.1, 0.15, 0.1, 0.15, 0.1, 0.1, 0.1, 0.1]` | yes | v_pose_walk: widths s (rad) for hip pitch, roll, yaw, knee, ankle pitch, roll, waist yaw, waist roll / pitch, shoulder pitch, roll, yaw, elbow, wrist (default: the walking widths of Unitree's R1 velocity task, unitree_rl_mjlab). |
+| `task.terms.upright_pelvis_sigma` | `0.1` | yes | v_upright_pelvis: kernel width (0.1: 5.7 degrees). |
+| `task.terms.yaw_sigma` | `0.3` | yes | v_yaw: kernel width on walking rows (rad/s). |
+| `task.terms.yaw_fine_sigma` | `[0.05, 0.25, 0.1]` | yes | v_yaw_fine: (a rad/s, b, c rad/s) of the kernel width on walking rows; a small a rewards a pelvis that does not yaw within a stride. |
 | `task.terms.sep_min` | `0.13` | yes | v_sep: smallest lateral ankle spacing without penalty (m). |
 | `task.terms.arm_body_margin` | `0.04` | yes | v_arm_body: margin m (m). |
 | `task.terms.arm_env_ymax` | `0.26` | yes | v_arm_env: outward hand offset without penalty (m). |
@@ -282,12 +296,14 @@ layer that set each key) into its output directory.
 | `task.terms.sat_frac` | `0.8` | yes | sat: share of the effort limit without penalty. |
 | `task.reward.v_lin` | `0.0` | yes | exp(-|c_xy - v_xy|^2 / 0.25^2): planar pelvis velocity (heading frame) against the command. |
 | `task.reward.v_lin_fine` | `0.0` | yes | exp(-|c_xy - v|^2 / s_v^2), s_v = min(0.03 + 0.25 |c_xy|, 0.08); v = the velocity averaged over the last stride period on steady rows (JoystickTerms.steady_strides), else the instantaneous one. |
-| `task.reward.v_yaw` | `0.0` | yes | exp(-(c_wz - w_z)^2 / 0.3^2): yaw rate (world z) against the command. |
-| `task.reward.v_yaw_fine` | `0.0` | yes | exp(-(c_wz - w_z)^2 / s_w^2), s_w = min(0.05 + 0.25 |c_wz|, 0.1). |
+| `task.reward.v_yaw` | `0.0` | yes | exp(-(c_wz - w_z)^2 / s^2): yaw rate (world z) against the command, s = yaw_sigma walking, 0.3 at zero command. |
+| `task.reward.v_yaw_fine` | `0.0` | yes | exp(-(c_wz - w_z)^2 / s_w^2), s_w = min(a + b |c_wz|, c) walking, (a, b, c) = yaw_fine_sigma; 0.05 at zero command. |
 | `task.reward.v_upright` | `0.0` | yes | exp(-|g_xy|^2 / 0.15^2), g = gravity in the torso frame. |
 | `task.reward.v_height` | `0.0` | yes | exp(-(z - z_stand)^2 / 0.08^2): pelvis height against the standing pose. |
 | `task.reward.v_pose_upper` | `0.0` | yes | exp(-mean_upper (q - q0)^2 / 0.25^2) over the waist and arm joints (rows given by JoystickTerms.pose_upper_rows). |
 | `task.reward.v_pose_leg` | `0.0` | yes | exp(-mean_leg (q - q0)^2 / s^2) over the leg joints, s = 0.15 at zero command, 0.5 walking. |
+| `task.reward.v_pose_walk` | `0.0` | yes | walking rows: exp(-mean_j ((q_j - q0_j) / s_j)^2) over every joint, s = pose_walk_std. |
+| `task.reward.v_upright_pelvis` | `0.0` | yes | walking rows: exp(-|g_xy|^2 / upright_pelvis_sigma^2), g = gravity in the pelvis frame (v_upright reads the torso, which the waist can keep upright over a rocking pelvis). |
 | `task.reward.v_slip` | `0.0` | yes | sum_feet contact x |v_foot,xy|^2 (contact: the sole within swing_low of the floor). |
 | `task.reward.v_clear` | `0.0` | yes | walking rows: m sum_feet relu(h* - z_foot)^2 |v_foot,xy|, h* = the gait's lift target, m = clip(|c_xy| / 0.3 + |c_wz| / 0.6, 0, 1). |
 | `task.reward.v_flight` | `0.0` | yes | prod_feet (1 - contact): both feet off the floor. |

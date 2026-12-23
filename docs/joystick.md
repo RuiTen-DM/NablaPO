@@ -12,6 +12,10 @@ One policy follows velocity commands (forward and lateral velocity in the headin
   gait targets (8 values).
 - **Reward**: the terms of `[task.reward]` (every weight 0 by default; formulas in `docs/configuration.md`); the arm
   terms can be ramped in over updates (`task.terms.arm_ramp`, through `Task.on_update`).
+- **Walking style**: the arm terms ask for a human-like arm swing and leave the waist, shoulder roll / yaw and wrists
+  free while walking. `v_pose_walk` (per-joint widths `task.terms.pose_walk_std`) and `v_upright_pelvis` hold every joint
+  near the standing pose and the pelvis level instead; `task.terms.yaw_sigma`, `yaw_fine_sigma` widen the yaw-rate kernels
+  and `task.commands.cadence`, `lift` replace the gait tables. All off by default (`configs/r1/joint_walk.toml`).
 - **DR** (`[task.dr]`, `nablapo.tasks.g1.dr`): the eight generic G1 terms (pushes, PD stiffness scale, one-step action
   delay, foot friction, encoder bias, torso CoM offset, observation noise, reset noise), every term off unless a config
   turns it on.

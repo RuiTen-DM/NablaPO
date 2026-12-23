@@ -42,6 +42,9 @@ SCALE = dict(joint_vel=1 / 5.0, ang_vel=1 / 2.0)
 CMD_SCALE = np.array([1.0, 2.0, 1.0], np.float32)
 NH = 96                 # stride-average history (steps); above the longest stride period 2 / 1.3 s
 ARM_TERMS = ("v_arm_env", "v_arm_latcm", "v_arm_swing", "v_arm_elbow")
+# joint-name substrings of terms.pose_walk_std, in its order (the first match counts; waist_pitch goes with waist_roll)
+POSE_GROUPS = ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll", "waist_yaw", "waist",
+               "shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist")
 PSEUDO, POLAR = g1.PSEUDO, g1.POLAR   # mirror of axial / polar body-frame vectors
 
 
@@ -142,6 +145,10 @@ class JoystickEnv:
         self.ix = {n: jn.index(n) for n in ("left_shoulder_pitch_joint", "right_shoulder_pitch_joint",
                                             "left_hip_pitch_joint", "right_hip_pitch_joint", "left_elbow_joint",
                                             "right_elbow_joint")}
+        std = cfg.terms.pose_walk_std
+        assert len(std) == len(POSE_GROUPS), f"terms.pose_walk_std: one value for each of {POSE_GROUPS}"
+        self.pose_std = jnp.asarray([next(s for k, s in zip(POSE_GROUPS, std) if k in n) for n in jn], jnp.float32)
+        self.gait = gait.tables(cfg.commands.cadence, cfg.commands.lift)
         ref = self.robot.arm_pose_ref
         self.arm_pose_ix = jnp.asarray([jn.index(n) for n in ref])
         self.arm_pose_ref = jnp.asarray(list(ref.values()), jnp.float32)
@@ -315,8 +322,8 @@ class JoystickEnv:
         xi = state.xi
         on = self.walking(xi).astype(jnp.float32)
         ang = 2 * jnp.pi * xi.phase
-        cad, lift, dbl = gait.targets(xi.cmd, xi.mult)
-        (c0, s0), (c1, s1), (c2, s2) = gait.NORM
+        cad, lift, dbl = gait.targets(xi.cmd, xi.mult, self.gait)
+        (c0, s0), (c1, s1), (c2, s2) = self.gait.norm
         return jnp.concatenate([xi.cmd * CMD_SCALE, on * jnp.stack([jnp.sin(ang), jnp.cos(ang)]),
                                 on * jnp.stack([(cad - c0) / s0, (lift - c1) / s1, (dbl - c2) / s2])])
 
@@ -442,7 +449,7 @@ class JoystickEnv:
         else:
             cmd, mult = xi.cmd, xi.mult
         changed = jnp.any(jnp.abs(cmd - xi.cmd) > 1e-6)
-        T, _ = gait.schedule(cmd, mult)
+        T, _ = gait.schedule(cmd, mult, self.gait)
         walk = jnp.sum(jnp.abs(cmd)) > 1e-6
         phase = jnp.where(walk, jnp.mod(xi.phase + DT / T, 1.0), 0.0)
         pxy = dx.qpos[:2]
@@ -491,12 +498,12 @@ class JoystickEnv:
 
     def steady(self, xi):
         """Walking with the command held for >= steady_strides stride periods."""
-        T, _ = gait.schedule(xi.cmd, xi.mult)
+        T, _ = gait.schedule(xi.cmd, xi.mult, self.gait)
         return self.walking(xi) & (xi.since * DT >= self.cfg.terms.steady_strides * T)
 
     def mirror_weight(self, state):
         """Rows of the mirror loss: steady walking (velocity held for at least one stride period)."""
-        T, _ = gait.schedule(state.xi.cmd, state.xi.mult)
+        T, _ = gait.schedule(state.xi.cmd, state.xi.mult, self.gait)
         return (self.walking(state.xi) & (state.xi.since * DT >= T)).astype(jnp.float32)
 
     def mirror(self):
@@ -517,8 +524,8 @@ class JoystickEnv:
         e_v = jnp.sum((cmd[:2] - v_h[:2]) ** 2)
         e_w = (cmd[2] - w_z) ** 2
         vn, wn = jnp.linalg.norm(cmd[:2]), jnp.abs(cmd[2])
-        cad, lift, dbl = gait.targets(cmd, xi.mult)
-        _, beta = gait.schedule(cmd, xi.mult)
+        cad, lift, dbl = gait.targets(cmd, xi.mult, self.gait)
+        _, beta = gait.schedule(cmd, xi.mult, self.gait)
         st = gait.stance(xi.phase, beta)
         fz = dx.xpos[self.foot_ids, 2] - self.foot_z0
         flin = self._body_lin(dx, self.foot_ids)
@@ -533,12 +540,17 @@ class JoystickEnv:
             e_f = jnp.where(self.steady(xi), jnp.sum((cmd[:2] - xi.vavg) ** 2), e_v)
             t["v_lin_fine"] = jnp.exp(-e_f / sv ** 2)
         if "v_yaw" in on:
-            t["v_yaw"] = jnp.exp(-e_w / 0.3 ** 2)
+            s_y = 0.3 if P.yaw_sigma == 0.3 else jnp.where(still > 0, 0.3, P.yaw_sigma)
+            t["v_yaw"] = jnp.exp(-e_w / s_y ** 2)
         if "v_yaw_fine" in on:
-            t["v_yaw_fine"] = jnp.exp(-e_w / jnp.minimum(0.05 + 0.25 * wn, 0.1) ** 2)
+            a_, b_, c_ = P.yaw_fine_sigma
+            t["v_yaw_fine"] = jnp.exp(-e_w / jnp.where(still > 0, 0.05, jnp.minimum(a_ + b_ * wn, c_)) ** 2)
         if "v_upright" in on:
             g = gravity_b(dx.xquat[self.torso_id])
             t["v_upright"] = jnp.exp(-jnp.sum(g[:2] ** 2) / 0.15 ** 2)
+        if "v_upright_pelvis" in on:
+            g = gravity_b(q)
+            t["v_upright_pelvis"] = (1 - still) * jnp.exp(-jnp.sum(g[:2] ** 2) / P.upright_pelvis_sigma ** 2)
         if "v_height" in on:
             t["v_height"] = jnp.exp(-(dx.qpos[2] - self.z_stand) ** 2 / 0.08 ** 2)
         if "v_pose_upper" in on:
@@ -548,6 +560,8 @@ class JoystickEnv:
         if "v_pose_leg" in on:
             e_leg = jnp.sum(jnp.where(self.leg, jq ** 2, 0.0)) / jnp.sum(self.leg)
             t["v_pose_leg"] = jnp.exp(-e_leg / jnp.where(still > 0, 0.15, 0.5) ** 2)
+        if "v_pose_walk" in on:
+            t["v_pose_walk"] = (1 - still) * jnp.exp(-jnp.mean((jq / self.pose_std) ** 2))
         if "v_slip" in on:
             t["v_slip"] = jnp.sum(contact * fv)
         if "v_clear" in on:
