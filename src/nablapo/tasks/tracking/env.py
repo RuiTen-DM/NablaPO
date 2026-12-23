@@ -29,6 +29,7 @@ from mujoco.mjx._src import math as mjm
 from mujoco.mjx._src import smooth
 
 from ..api import ObsLayout, Segment
+from .. import robots
 from ..g1 import model as g1
 
 BODIES = (
@@ -109,13 +110,16 @@ class TrackingEnv:
     TABLES = ("ref_qpos", "ref_qvel", "ref_body_pos", "ref_body_quat", "ref_body_lin", "ref_body_ang", "ref_last",
               "goal_feat")
     wm_state = "qpos_qvel"
-    bodies = BODIES  # the tracked bodies (an env can stand in for a library of them: CompactTrackingEnv share)
+    # self.bodies: the tracked bodies (an env can stand in for a library of them: CompactTrackingEnv share)
 
     def __init__(self, lib, cfg, scene):
-        """lib: MotionLibrary with bodies == BODIES; cfg: TrackingConfig; scene: the Menagerie G1 scene_mjx.xml."""
-        assert tuple(lib.bodies) == BODIES, "load the library with bodies=BODIES"
+        """lib: MotionLibrary of the robot's tracked bodies; cfg: TrackingConfig; scene: the Menagerie G1
+        scene_mjx.xml (None for the R1)."""
         self.cfg = cfg
-        self.m, kp = g1.build_model(scene, cfg.solver_iterations)
+        self.robot = robots.get(cfg.robot)
+        self.bodies = self.robot.bodies
+        assert tuple(lib.bodies) == self.bodies, "load the library with the robot's tracked bodies"
+        self.m, kp = self.robot.build(scene, cfg.solver_iterations)
         m = self.m
         dev = jax.local_devices()[0]
         self.mx = mjx.put_model(m, device=dev)
@@ -125,7 +129,7 @@ class TrackingEnv:
         self.d0 = mjx.put_data(m, d, device=dev)
         self.nu = self.action_dim = m.nu
         self.kp = kp
-        self._q0_np = g1.default_pose(m)
+        self._q0_np = self.robot.default_pose(m)
         self.q0 = jnp.asarray(self._q0_np, jnp.float32)
         self.effort = g1.effort_limits(m)
         self.action_scale = jnp.asarray(0.25 * self.effort / kp, jnp.float32)
@@ -135,8 +139,8 @@ class TrackingEnv:
         jr = np.array([m.jnt_range[m.actuator_trnid[i, 0]] for i in range(m.nu)])
         mid, half = jr.mean(1), 0.5 * (jr[:, 1] - jr[:, 0]) * 0.9
         self.soft_lo, self.soft_hi = jnp.asarray(mid - half, jnp.float32), jnp.asarray(mid + half, jnp.float32)
-        self.body_ids = jnp.asarray([m.body(n).id for n in BODIES])
-        self.anchor_k = BODIES.index(ANCHOR)
+        self.body_ids = jnp.asarray([m.body(n).id for n in self.bodies])
+        self.anchor_k = self.bodies.index(ANCHOR)
         self.torso_id = m.body(ANCHOR).id
         self.root_com_id = int(m.body_rootid[m.body("pelvis").id])
         self.foot_pairs = np.asarray([i for i in range(m.npair)
@@ -148,22 +152,23 @@ class TrackingEnv:
         self.hazard_thresholds = (cfg.term_height, cfg.term_tilt)
         self.physics = None
         self.set_library(lib)
-        self.hist_dim = HIST * PROPRIO_DIM
-        self.goal_dim = FUTURE * GOAL_FRAME_DIM + (GOAL_ANCHOR.stop - GOAL_ANCHOR.start)
+        proprio_dim, frame_dim = 3 * m.nu + 6, 2 * m.nu + 10  # G1: PROPRIO_DIM, GOAL_FRAME_DIM
+        self.hist_dim = HIST * proprio_dim
+        self.goal_dim = FUTURE * frame_dim + (GOAL_ANCHOR.stop - GOAL_ANCHOR.start)
         self.xi_dim = 1 + m.nu + 3
-        self.critic_dim = PROPRIO_DIM + ANCHOR_DIM + self.goal_dim + 1 + 3 + self.xi_dim
+        self.critic_dim = proprio_dim + ANCHOR_DIM + self.goal_dim + 1 + 3 + self.xi_dim
         nu = m.nu
         proprio = (Segment("joint_pos", nu, 1.0, NOISE["joint_pos"], "joint angles - default pose (rad)"),
                    Segment("joint_vel", nu, SCALE["joint_vel"], NOISE["joint_vel"], "joint velocities (rad/s)"),
                    Segment("ang_vel", 3, SCALE["ang_vel"], NOISE["ang_vel"], "pelvis angular velocity, body frame"),
                    Segment("gravity", 3, 1.0, NOISE["gravity"], "gravity direction in the pelvis frame"),
                    Segment("prev_action", nu, 1.0, 0.0, "previous action"))
-        goal = (Segment("ref_frames", FUTURE * GOAL_FRAME_DIM, 1.0, 0.0,
+        goal = (Segment("ref_frames", FUTURE * frame_dim, 1.0, 0.0,
                         "next 10 reference frames: joint angles - q0, joint velocities x 0.2, gravity in the root "
                         "frame, root angular velocity x 0.5, heading-frame root velocity, root height"),
                 Segment("anchor_ori", 6, 1.0, 0.05, "first two columns of the reference anchor orientation in the "
                                                     "robot anchor frame"))
-        critic = (Segment("proprio", PROPRIO_DIM), Segment("goal", self.goal_dim), Segment("root_err", 4),
+        critic = (Segment("proprio", proprio_dim), Segment("goal", self.goal_dim), Segment("root_err", 4),
                   Segment("anchor_rel", ANCHOR_DIM), Segment("dr_context", self.xi_dim))
         self.obs = ObsLayout(proprio, HIST, goal, 6 if cfg.anchor_to_decoder else 0, critic)
 
@@ -237,7 +242,7 @@ class TrackingEnv:
         lim = jnp.concatenate([
             jnp.full(self.nu, NOISE["joint_pos"]), jnp.full(self.nu, NOISE["joint_vel"] * SCALE["joint_vel"]),
             jnp.full(3, NOISE["ang_vel"] * SCALE["ang_vel"]), jnp.full(3, NOISE["gravity"]), jnp.zeros(self.nu)])
-        return jax.random.uniform(key, (PROPRIO_DIM,), minval=-1.0, maxval=1.0) * lim
+        return jax.random.uniform(key, lim.shape, minval=-1.0, maxval=1.0) * lim
 
     def _anchor_rel(self, dx, frame):
         """Reference anchor pose in the robot anchor frame: position (3) + first two rotation columns (6)."""

@@ -9,9 +9,9 @@ import numpy as np
 
 from ... import __version__
 from ..api import Built, SamplerSpace, Task, Term
+from .. import robots
 from ..g1 import dr as g1dr
 from ..g1 import model as g1
-from ..tracking.task import scene_path
 from .config import JoystickConfig, JoystickReward
 from .env import JoystickEnv
 
@@ -36,7 +36,7 @@ class JoystickTask(Task):
         cfg = self.cfg
         if eval_mode:
             cfg = dataclasses.replace(cfg, dr=g1dr.off(cfg.dr))
-        return JoystickEnv(cfg, scene_path(), eval_cmds)
+        return JoystickEnv(cfg, robots.scene_of(robots.get(cfg.robot)), eval_cmds)
 
     def eval_env(self, env):
         e = copy.copy(env)
@@ -91,7 +91,7 @@ class JoystickTask(Task):
         c = self.cfg.commands
         return {
             "task": {"name": self.name, "version": 1},
-            "robot": {"model": g1.MODEL_ID, "joint_names": g1.joint_names(m), "kp": np.asarray(env.kp).tolist(),
+            "robot": {"model": env.robot.model_id, "joint_names": g1.joint_names(m), "kp": np.asarray(env.kp).tolist(),
                       "kd": (-np.asarray(m.actuator_biasprm[:, 2])).tolist(), "effort_limit": env.effort.tolist(),
                       "default_pose": np.asarray(env.q0).tolist()},
             "control": {"dt": env.dt, "action_mode": "absolute", "action_origin": np.asarray(env.action_origin).tolist(),

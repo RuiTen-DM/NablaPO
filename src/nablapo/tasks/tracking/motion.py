@@ -40,11 +40,11 @@ class MotionLibrary:
     source: dict              # {clip name: sha256 of its source file}
 
 
-def lafan1_dir(data_dir=""):
-    d = data_dir or os.environ.get("LAFAN1_G1_DIR", "")
+def lafan1_dir(data_dir="", env="LAFAN1_G1_DIR"):
+    d = data_dir or os.environ.get(env, "")
     if not d:
-        raise FileNotFoundError("no LAFAN1 G1 directory: set task.data_dir or $LAFAN1_G1_DIR "
-                                "(scripts/download_lafan1.sh)")
+        raise FileNotFoundError(f"no LAFAN1 directory: set task.data_dir or ${env} (G1: scripts/download_lafan1.sh, "
+                                "R1: scripts/retarget_r1.py)")
     return Path(d)
 
 

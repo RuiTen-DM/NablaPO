@@ -1,0 +1,15 @@
+# joint.toml for the real robot: the tracking (dance) episodes get the PD-gain scale, the 20 ms action delay and half-size
+# pushes too, and the foot friction covers slippery to grippy floors.
+base = "joint.toml"
+
+[task.tracking]
+ctrl_dr = true
+push_scale = 0.5
+
+[task.dr]
+friction_range = [0.2, 1.5]
+
+# joint.toml's policy (seed 0) tracks up to 0.7 m/s and gives up above it: the velocity kernels are flat at large errors,
+# so commands it cannot reach yet teach nothing. A narrower range keeps the commands learnable.
+[task.joystick.commands]
+vx = [-0.6, 0.8]

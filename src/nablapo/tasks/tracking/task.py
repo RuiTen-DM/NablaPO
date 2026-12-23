@@ -3,16 +3,16 @@ specification."""
 
 import dataclasses
 
-import mujoco
 import numpy as np
 
 from ... import __version__
 from ...data import menagerie_dir
 from ..api import Built, DRTerm, SamplerSpace, Task, Term
+from .. import robots
 from ..g1 import model as g1
 from . import motion
 from .config import TrackingConfig
-from .env import BODIES, REF_NAME, STD, CompactTrackingEnv, TrackingEnv
+from .env import REF_NAME, STD, CompactTrackingEnv, TrackingEnv
 
 
 def scene_path():
@@ -40,7 +40,10 @@ class TrackingTask(Task):
 
     def library(self):
         cfg = self.cfg
+        robot = robots.get(cfg.robot)
         if cfg.dataset == "bones_seed":
+            if robot.name != "g1":
+                raise ValueError("task.dataset = bones_seed holds G1 motions only")
             if cfg.library != "compact":
                 raise ValueError("task.dataset = bones_seed needs task.library = compact (its full tables would take "
                                  "~60 GB)")
@@ -49,12 +52,15 @@ class TrackingTask(Task):
             if tuple(cfg.clips) != ("all",):
                 lib = bones_seed.subset(lib, cfg.clips)
             return lib
-        d = motion.lafan1_dir(cfg.data_dir)
+        d = motion.lafan1_dir(cfg.data_dir, robot.data_env)
         names = motion.clip_names(d) if tuple(cfg.clips) == ("all",) else list(cfg.clips)
         if not names:
             raise FileNotFoundError(f"no clips in {d}")
-        ref_model = mujoco.MjModel.from_xml_path(str(scene_path()))
-        return motion.load_lafan1(d, names, ref_model, BODIES)
+        ref_model = robot.reference_model(self.scene())
+        return motion.load_lafan1(d, names, ref_model, robot.bodies)
+
+    def scene(self):
+        return robots.scene_of(robots.get(self.cfg.robot))
 
     def make_env(self, lib=None, eval_mode=False, share=None):
         """A TrackingEnv; eval_mode: every DR term and noise off (the evaluation setting). share: a compact env whose
@@ -65,9 +71,9 @@ class TrackingTask(Task):
             cfg = dataclasses.replace(cfg, dr=dataclasses.replace(cfg.dr, **off))
         if cfg.library == "compact":
             if share is not None:
-                return CompactTrackingEnv(None, cfg, scene_path(), share=share)
-            return CompactTrackingEnv(lib if lib is not None else self.library(), cfg, scene_path())
-        return TrackingEnv(lib if lib is not None else self.library(), cfg, scene_path())
+                return CompactTrackingEnv(None, cfg, self.scene(), share=share)
+            return CompactTrackingEnv(lib if lib is not None else self.library(), cfg, self.scene())
+        return TrackingEnv(lib if lib is not None else self.library(), cfg, self.scene())
 
     def eval_env(self, env):
         """The same env (tables and physics shared) with every DR term and noise off."""
@@ -141,7 +147,7 @@ class TrackingTask(Task):
         m = env.m
         return {
             "task": {"name": self.name, "version": 1},
-            "robot": {"model": g1.MODEL_ID, "joint_names": g1.joint_names(m), "kp": np.asarray(env.kp).tolist(),
+            "robot": {"model": env.robot.model_id, "joint_names": g1.joint_names(m), "kp": np.asarray(env.kp).tolist(),
                       "kd": (-np.asarray(m.actuator_biasprm[:, 2])).tolist(), "effort_limit": env.effort.tolist(),
                       "default_pose": np.asarray(env.q0).tolist()},
             "control": {"dt": env.dt, "action_mode": "residual" if self.cfg.residual_action else "absolute",

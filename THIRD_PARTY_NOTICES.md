@@ -171,3 +171,10 @@ arXiv:1707.06347; baseline), BlinkMimic (Chen 2026, <https://github.com/fuyichen
 `src/nablapo/wm/models.py` re-implements in JAX from their description; no InstantTrack code is used). The DeepMind
 Control Suite and Brax tasks come from NablaEngine's `nablaengine.envs`, which load the original suites' assets from the
 installed `dm_control` and `brax` packages (Apache License 2.0); the bench policy checks run in those packages.
+
+## Unitree R1 model (src/nablapo/tasks/r1/assets)
+
+Derived from https://github.com/unitreerobotics/unitree_mujoco (unitree_robots/r1, commit 1eb6642), shipped here.
+Licence: Copyright (c) 2016-2024 HangZhou YuShu TECHNOLOGY CO.,LTD. ("Unitree Robotics"), all rights reserved; BSD
+3-Clause, the conditions and disclaimer printed above for the Unitree G1. Changes: dummy SDK joints removed, meshes
+decimated and converted to .msh. Bodies, inertias, joint axes and ranges are unchanged.

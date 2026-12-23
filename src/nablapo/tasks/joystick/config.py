@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from ...config.schema import group, opt
 from ..g1.dr import G1DR
+from ..tracking.config import ROBOTS
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,8 @@ class JoystickCommands:
 @dataclass(frozen=True)
 class JoystickConfig:
     family: str = opt("joystick", "task family", choices=("joystick",))
+    robot: str = opt("g1", "the robot: g1 (Unitree G1, 29 joints) or r1 (Unitree R1, 24 joints; motions from "
+                           "scripts/retarget_r1.py)", choices=ROBOTS, bitwise=True)
     physics: str = opt("engine", "simulator backend of training: engine = NablaEngine, warp = the patched MuJoCo Warp",
                        choices=("engine", "warp"), bitwise=True)
     solver_iterations: int = opt(10, "Newton iterations of the physics solver", min=1, bitwise=True)

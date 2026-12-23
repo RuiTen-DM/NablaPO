@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from ...config.schema import group, opt
 from ..g1.dr import G1DR
 from ..joystick.config import JoystickCommands, JoystickConfig, JoystickReward, JoystickTerms
-from ..tracking.config import RewardWeights, TrackingConfig, TrackingDR
+from ..tracking.config import ROBOTS, RewardWeights, TrackingConfig, TrackingDR
 
 
 @dataclass(frozen=True)
@@ -21,6 +21,11 @@ class JointTracking:
     ref_vel_point: str = opt("com", "point of the reference bodies' linear velocity in the tracking reward: com or "
                                     "origin (see the tracking family)", choices=("com", "origin"), bitwise=True)
     bin_seconds: float = opt(1.0, "length of the reset-space bins of the reset sampler (s)", min=0.02, bitwise=True)
+    ctrl_dr: bool = opt(False, "tracking episodes also apply the switched-on kp_scale and action_delay terms of "
+                               "[task.dr] (the setpoint of the previous step in delayed episodes, then q + k (u - q)); "
+                               "the critic sees the sample", bitwise=True)
+    push_scale: float = opt(0.0, "> 0: tracking episodes are pushed as well (task.dr.push on), with push_vel and "
+                                 "push_yaw times this", min=0.0, bitwise=True)
     reward: RewardWeights = group(RewardWeights, "tracking reward weights (the tracking family's terms)")
 
 
@@ -37,6 +42,8 @@ class JointJoystick:
 @dataclass(frozen=True)
 class JointConfig:
     family: str = opt("joint", "task family", choices=("joint",))
+    robot: str = opt("g1", "the robot: g1 (Unitree G1, 29 joints) or r1 (Unitree R1, 24 joints; motions from "
+                           "scripts/retarget_r1.py)", choices=ROBOTS, bitwise=True)
     joystick_share: float = opt(0.5, "probability that a reset starts a joystick episode (standing start, sampled "
                                      "commands); otherwise a tracking episode starts at the reset sampler's clip "
                                      "frame", min=0.0, max=1.0, bitwise=True)
@@ -62,7 +69,7 @@ class JointConfig:
 
 
 def _shared(cfg):
-    return {k: getattr(cfg, k) for k in ("physics", "solver_iterations", "engine", "engine_normal", "engine_clamp_kv",
+    return {k: getattr(cfg, k) for k in ("robot", "physics", "solver_iterations", "engine", "engine_normal", "engine_clamp_kv",
                                          "term_height", "term_tilt")}
 
 

@@ -30,6 +30,7 @@ from mujoco.mjx._src import math as mjm
 from mujoco.mjx._src import smooth
 
 from ..api import ObsLayout, Segment
+from .. import robots
 from ..g1 import dr as g1dr
 from ..g1 import model as g1
 from ..tracking.env import gravity_b, yaw_quat
@@ -40,14 +41,7 @@ HIST, PROPRIO_DIM, GOAL_DIM = 10, 93, 8
 SCALE = dict(joint_vel=1 / 5.0, ang_vel=1 / 2.0)
 CMD_SCALE = np.array([1.0, 2.0, 1.0], np.float32)
 NH = 96                 # stride-average history (steps); above the longest stride period 2 / 1.3 s
-ARM_CAPS = ("elbow_yaw", "wrist", "hand")
-BODY_CAPS = ("pelvis", "left_hip", "right_hip", "left_thigh", "right_thigh")
 ARM_TERMS = ("v_arm_env", "v_arm_latcm", "v_arm_swing", "v_arm_elbow")
-# reference of v_arm_pose (rad): a relaxed standing arm pose
-ARM_POSE_REF = {"left_shoulder_roll_joint": 0.2645, "left_shoulder_yaw_joint": 0.0469, "left_wrist_roll_joint": -0.0127,
-                "left_wrist_pitch_joint": -0.0941, "left_wrist_yaw_joint": -0.0583,
-                "right_shoulder_roll_joint": -0.2645, "right_shoulder_yaw_joint": -0.0469,
-                "right_wrist_roll_joint": 0.0127, "right_wrist_pitch_joint": -0.0941, "right_wrist_yaw_joint": 0.0583}
 PSEUDO, POLAR = g1.PSEUDO, g1.POLAR   # mirror of axial / polar body-frame vectors
 
 
@@ -101,7 +95,7 @@ class Mirror:
 
     def hist(self, h):
         sh = h.shape[:-1]
-        return self.proprio(h.reshape(sh + (HIST, PROPRIO_DIM))).reshape(sh + (-1,))
+        return self.proprio(h.reshape(sh + (HIST, 3 * self.nu + 6))).reshape(sh + (-1,))
 
     def goal(self, g):
         return g * self.goal_sign
@@ -118,7 +112,8 @@ class JoystickEnv:
         """cfg: JoystickConfig; scene: the Menagerie G1 scene_mjx.xml; eval_cmds: (n, 3) fixed commands (evaluation:
         the reset-space index picks the command, held for the whole episode, table gait)."""
         self.cfg = cfg
-        self.m, kp = g1.build_model(scene, cfg.solver_iterations)
+        self.robot = robots.get(cfg.robot)
+        self.m, kp = self.robot.build(scene, cfg.solver_iterations)
         m = self.m
         dev = jax.local_devices()[0]
         self.mx = mjx.put_model(m, device=dev)
@@ -130,7 +125,7 @@ class JoystickEnv:
         self.kp = kp
         self.kp_j = jnp.asarray(kp, jnp.float32)
         self.kd_j = jnp.asarray(-m.actuator_biasprm[:, 2], jnp.float32)
-        self._q0_np = g1.default_pose(m)
+        self._q0_np = self.robot.default_pose(m)
         self.q0 = jnp.asarray(self._q0_np, jnp.float32)
         self.effort = g1.effort_limits(m)
         self.effort_j = jnp.asarray(self.effort, jnp.float32)
@@ -147,13 +142,14 @@ class JoystickEnv:
         self.ix = {n: jn.index(n) for n in ("left_shoulder_pitch_joint", "right_shoulder_pitch_joint",
                                             "left_hip_pitch_joint", "right_hip_pitch_joint", "left_elbow_joint",
                                             "right_elbow_joint")}
-        self.arm_pose_ix = jnp.asarray([jn.index(n) for n in ARM_POSE_REF])
-        self.arm_pose_ref = jnp.asarray(list(ARM_POSE_REF.values()), jnp.float32)
+        ref = self.robot.arm_pose_ref
+        self.arm_pose_ix = jnp.asarray([jn.index(n) for n in ref])
+        self.arm_pose_ref = jnp.asarray(list(ref.values()), jnp.float32)
         self.torso_id = m.body("torso_link").id
         self.pelvis_id = m.body("pelvis").id
         self.root_com_id = int(m.body_rootid[self.pelvis_id])
         self.foot_ids = jnp.asarray([m.body(f"{s}_ankle_roll_link").id for s in ("left", "right")])
-        self.hand_ids = jnp.asarray([m.body(f"{s}_wrist_yaw_link").id for s in ("left", "right")])
+        self.hand_ids = jnp.asarray([m.body(f"{s}_{self.robot.hand}").id for s in ("left", "right")])
         self.foot_pairs = np.asarray([i for i in range(m.npair)
                                       if "_foot" in m.pair(i).name and m.pair(i).name.endswith("_floor")])
         self._init_soles()
@@ -172,10 +168,11 @@ class JoystickEnv:
         self.eval_cmd = jnp.asarray(eval_cmds if self.fixed else np.zeros((1, 3)), jnp.float32)
         self.perm, self.sign = g1.mirror_maps(m)
         assert np.allclose(self._q0_np[self.perm] * self.sign, self._q0_np, atol=1e-6), "q0 is not mirror-symmetric"
-        self.hist_dim = HIST * PROPRIO_DIM
+        proprio_dim = 3 * nu + 6  # G1: PROPRIO_DIM
+        self.hist_dim = HIST * proprio_dim
         self.goal_dim = GOAL_DIM
         self.xi_dim = 1 + nu + 3 + nu + 1
-        self.critic_dim = PROPRIO_DIM + GOAL_DIM + 4 + self.xi_dim + 2
+        self.critic_dim = proprio_dim + GOAL_DIM + 4 + self.xi_dim + 2
         N = g1dr.OBS_NOISE
         proprio = (Segment("joint_pos", nu, 1.0, N["joint_pos"], "joint angles - default pose (rad)"),
                    Segment("joint_vel", nu, SCALE["joint_vel"], N["joint_vel"], "joint velocities (rad/s)"),
@@ -187,7 +184,7 @@ class JoystickEnv:
                 Segment("clock", 2, 1.0, 0.0, "sin and cos of 2 pi x the gait phase (0 at a zero command)"),
                 Segment("gait", 3, 1.0, 0.0, "gait targets (cadence - 1.9) / 0.3 steps/s, (lift - 0.07) / 0.03 m, "
                                              "(double support - 0.15) / 0.1 (0 at a zero command)"))
-        critic = (Segment("proprio", PROPRIO_DIM), Segment("goal", GOAL_DIM), Segment("root", 4),
+        critic = (Segment("proprio", proprio_dim), Segment("goal", GOAL_DIM), Segment("root", 4),
                   Segment("dr_context", self.xi_dim), Segment("vavg", 2))
         self.obs = ObsLayout(proprio, HIST, goal, 0, critic)
 
@@ -223,8 +220,8 @@ class JoystickEnv:
                 ax = R.reshape(3, 3)[:, 2] * h
                 out.append((int(m.geom_bodyid[g.id]), p - ax, p + ax, float(m.geom_size[g.id, 0])))
             return out
-        arm = caps([f"{s}_{n}" for s in ("left", "right") for n in ARM_CAPS])
-        body = caps(BODY_CAPS)
+        arm = caps([f"{s}_{n}" for s in ("left", "right") for n in self.robot.arm_caps])
+        body = caps(self.robot.body_caps)
         pairs = [(a, b) for a in arm for b in body]
         self.clr_ab = jnp.asarray([[a[0], b[0]] for a, b in pairs], jnp.int32)
         self.clr_pa = jnp.asarray(np.stack([np.stack([a[1], a[2]]) for a, _ in pairs]), jnp.float32)
@@ -309,7 +306,7 @@ class JoystickEnv:
         lim = jnp.concatenate([jnp.full(self.nu, N["joint_pos"]), jnp.full(self.nu, N["joint_vel"] * SCALE["joint_vel"]),
                                jnp.full(3, N["ang_vel"] * SCALE["ang_vel"]), jnp.full(3, N["gravity"]),
                                jnp.zeros(self.nu)])
-        return jax.random.uniform(key, (PROPRIO_DIM,), minval=-1.0, maxval=1.0) * lim
+        return jax.random.uniform(key, lim.shape, minval=-1.0, maxval=1.0) * lim
 
     def walking(self, xi):
         return jnp.sum(jnp.abs(xi.cmd)) > 1e-6
@@ -409,14 +406,14 @@ class JoystickEnv:
                               subtree_com=subtree_com)
         return self._finish(state, action, dx)
 
-    def _push(self, dx, xi, key):
+    def _push(self, dx, xi, key, scale=1.0):
         """A push when its timer runs out: base velocity change (world xy) and yaw-rate change, applied to qvel and as
         the same rigid increment to every body's cvel (all bodies hang off the floating base)."""
         dr = self.cfg.dr
         k1, k2 = jax.random.split(key)
         t = xi.timers[1] - 1.0
         fire = (t <= 0).astype(jnp.float32)
-        p = g1dr.sample_push(k1, dr.push_vel, dr.push_yaw) * fire
+        p = g1dr.sample_push(k1, dr.push_vel, dr.push_yaw) * fire * scale
         dv = jnp.array([p[0], p[1], 0.0])
         dw = jnp.array([0.0, 0.0, p[2]])
         qvel = dx.qvel.at[:3].add(dv).at[3:6].add(mjm.rotate(dw, mjm.quat_inv(dx.qpos[3:7])))

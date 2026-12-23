@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from ...config.schema import group, opt
 
 ONOFF = ("on", "off")
+ROBOTS = ("g1", "r1")
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,8 @@ class TrackingDR:
 @dataclass(frozen=True)
 class TrackingConfig:
     family: str = opt("tracking", "task family", choices=("tracking",))
+    robot: str = opt("g1", "the robot: g1 (Unitree G1, 29 joints) or r1 (Unitree R1, 24 joints; motions from "
+                           "scripts/retarget_r1.py)", choices=ROBOTS, bitwise=True)
     dataset: str = opt("lafan1", "motion dataset: lafan1 (the G1 retargets of LAFAN1, 40 clips) or bones_seed (the "
                                  "G1 retargets of BONES-SEED converted by scripts/download_bones_seed.sh: SuperMimic's "
                                  "filtered training set, 129,418 clips at raw root height; needs library = compact)",

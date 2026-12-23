@@ -33,6 +33,7 @@ layer that set each key) into its output directory.
 | Key | Default | Bitwise | What |
 |---|---|---|---|
 | `task.family` | `"tracking"` | no | task family. Choices: tracking. |
+| `task.robot` | `"g1"` | yes | the robot: g1 (Unitree G1, 29 joints) or r1 (Unitree R1, 24 joints; motions from scripts/retarget_r1.py). Choices: g1, r1. |
 | `task.dataset` | `"lafan1"` | yes | motion dataset: lafan1 (the G1 retargets of LAFAN1, 40 clips) or bones_seed (the G1 retargets of BONES-SEED converted by scripts/download_bones_seed.sh: SuperMimic's filtered training set, 129,418 clips at raw root height; needs library = compact). Choices: lafan1, bones_seed. |
 | `task.data_dir` | `""` | no | directory of the dataset's files (empty: $LAFAN1_G1_DIR for lafan1, $BONES_SEED_DIR for bones_seed). |
 | `task.clips` | `["all"]` | yes | clip names, or all (every clip of the dataset: lafan1 sorted by name, bones_seed in the converted library's order). |
@@ -150,6 +151,7 @@ layer that set each key) into its output directory.
 | Key | Default | Bitwise | What |
 |---|---|---|---|
 | `task.family` | `"joint"` | no | task family. Choices: joint. |
+| `task.robot` | `"g1"` | yes | the robot: g1 (Unitree G1, 29 joints) or r1 (Unitree R1, 24 joints; motions from scripts/retarget_r1.py). Choices: g1, r1. |
 | `task.joystick_share` | `0.5` | yes | probability that a reset starts a joystick episode (standing start, sampled commands); otherwise a tracking episode starts at the reset sampler's clip frame. |
 | `task.physics` | `"engine"` | yes | simulator backend of training: engine = NablaEngine, warp = the patched MuJoCo Warp. Choices: engine, warp. |
 | `task.solver_iterations` | `10` | yes | Newton iterations of the physics solver. |
@@ -164,6 +166,8 @@ layer that set each key) into its output directory.
 | `task.tracking.residual_action` | `false` | yes | tracking episodes: joint setpoints = the next reference frame's joint angles + scale x action (instead of the default pose + scale x action); joystick episodes always use the default pose. |
 | `task.tracking.ref_vel_point` | `"com"` | yes | point of the reference bodies' linear velocity in the tracking reward: com or origin (see the tracking family). Choices: com, origin. |
 | `task.tracking.bin_seconds` | `1.0` | yes | length of the reset-space bins of the reset sampler (s). |
+| `task.tracking.ctrl_dr` | `false` | yes | tracking episodes also apply the switched-on kp_scale and action_delay terms of [task.dr] (the setpoint of the previous step in delayed episodes, then q + k (u - q)); the critic sees the sample. |
+| `task.tracking.push_scale` | `0.0` | yes | > 0: tracking episodes are pushed as well (task.dr.push on), with push_vel and push_yaw times this. |
 | `task.tracking.reward.body_pos` | `1.0` | yes | exp(-mean body position error^2 / 0.3^2), bodies re-anchored to the robot anchor in xy and yaw. |
 | `task.tracking.reward.body_ori` | `1.0` | yes | exp(-mean body orientation angle^2 / 0.4^2). |
 | `task.tracking.reward.body_lin_vel` | `1.0` | yes | exp(-mean body linear velocity error^2 / 1.0^2). |
@@ -243,6 +247,7 @@ layer that set each key) into its output directory.
 | Key | Default | Bitwise | What |
 |---|---|---|---|
 | `task.family` | `"joystick"` | no | task family. Choices: joystick. |
+| `task.robot` | `"g1"` | yes | the robot: g1 (Unitree G1, 29 joints) or r1 (Unitree R1, 24 joints; motions from scripts/retarget_r1.py). Choices: g1, r1. |
 | `task.physics` | `"engine"` | yes | simulator backend of training: engine = NablaEngine, warp = the patched MuJoCo Warp. Choices: engine, warp. |
 | `task.solver_iterations` | `10` | yes | Newton iterations of the physics solver. |
 | `task.engine` | `"forest"` | yes | NablaEngine's engine for the G1: forest or tree. Choices: forest, tree. |

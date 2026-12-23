@@ -41,7 +41,8 @@ class JointTask(Task):
         """A JointEnv over the families' TaskEnvs; eval_mode: every DR term and noise off."""
         tr = self.tracking.make_env(lib if lib is not None else self.library(), eval_mode=eval_mode)
         js = self.joystick.make_env(eval_mode=eval_mode)
-        return JointEnv(tr, js, self.cfg.joystick_share, self.bin_size())
+        t = self.cfg.tracking
+        return JointEnv(tr, js, self.cfg.joystick_share, self.bin_size(), t.ctrl_dr, t.push_scale)
 
     def eval_env(self, env):
         """The training env with every DR term and noise off and tracking episodes only (probe rollouts start at clip
@@ -91,8 +92,9 @@ class JointTask(Task):
                                      wrap=lambda e: FamilyView(e, "tracking", GOAL_DIM))
         if fam == "joystick":
             from ..joystick.evaluate import JoystickEvaluator
-            from ..tracking.env import FUTURE, GOAL_ANCHOR, GOAL_FRAME_DIM
-            g_tracking = FUTURE * GOAL_FRAME_DIM + (GOAL_ANCHOR.stop - GOAL_ANCHOR.start)
+            from ..tracking.env import FUTURE, GOAL_ANCHOR
+            nu = {"g1": 29, "r1": 24}[self.cfg.robot]
+            g_tracking = FUTURE * (2 * nu + 10) + (GOAL_ANCHOR.stop - GOAL_ANCHOR.start)
             return JoystickEvaluator(self.joystick, protocol, ctx["actor_spec"],
                                      wrap=lambda e: FamilyView(e, "joystick", g_tracking))
         raise ValueError(f"joint task: no evaluator for protocol family {fam!r} (tracking or joystick)")

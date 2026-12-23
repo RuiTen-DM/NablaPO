@@ -84,14 +84,16 @@ class FamilyView:
 class JointEnv:
     wm_state = None
 
-    def __init__(self, tr, js, share, bin_size):
+    def __init__(self, tr, js, share, bin_size, ctrl_dr=False, push_scale=0.0):
         """tr: TrackingEnv; js: JoystickEnv (the same G1 model and control); share: probability of a joystick
-        episode at a reset; bin_size: frames per reset-space bin."""
+        episode at a reset; bin_size: frames per reset-space bin; ctrl_dr, push_scale: the joystick family's PD-gain
+        scale and action delay, and its pushes (scaled), in tracking episodes too."""
         assert tr.nu == js.nu and tr.dt == js.dt
         assert np.allclose(np.asarray(tr.action_scale), np.asarray(js.action_scale))
         assert tuple(tr.hazard_thresholds) == tuple(js.hazard_thresholds)
         assert tr.obs.decoder_tail == 0 and tr.obs.history == js.obs.history
         self.tr, self.js, self.share = tr, js, float(share)
+        self.ctrl_dr, self.push_scale = bool(ctrl_dr), float(push_scale)
         self.m, self.nu, self.action_dim, self.dt = js.m, js.nu, js.nu, js.dt
         self.action_scale = js.action_scale
         self.action_origin = js.action_origin  # joystick episodes; tracking episodes: the tracking family's base
@@ -108,6 +110,8 @@ class JointEnv:
             Segment("mode", 1, 1.0, 0.0, "1 in joystick episodes (tracking goal zero), 0 in tracking episodes "
                                          "(joystick goal zero)"),)
         critic = (Segment("tracking", tr.obs.critic_dim), Segment("joystick", js.obs.critic_dim), Segment("mode", 1))
+        if self.ctrl_dr:
+            critic += (Segment("ctrl_dr", self.nu + 1),)
         self.obs = ObsLayout(js.obs.history, js.obs.history_len, goal, 0, critic)
 
     def tables(self):
@@ -131,8 +135,12 @@ class JointEnv:
         """The joint state after one step from s: the joystick family's successor sj in joystick episodes, the
         tracking family's st otherwise (whose step leaves the DR sample and command state unchanged)."""
         j = s.mode > 0
+        xi_t = s.xi
+        if self.push_scale > 0 and self.js.cfg.dr.push == "on":
+            dx, xi_t = self.js._push(st.dx, s.xi, jax.random.fold_in(s.key, 7), self.push_scale)
+            st = st._replace(dx=dx)
         return State(tree_where(j, sj.dx, st.dx), jnp.where(j, s.index, st.index), st.ep,
-                     jnp.where(j, sj.hist, st.hist), st.prev_a, tree_where(j, sj.xi, s.xi),
+                     jnp.where(j, sj.hist, st.hist), st.prev_a, tree_where(j, sj.xi, xi_t),
                      jnp.where(j, sj.key, st.key), s.mode)
 
     # ---------------------------------------------------------------- reset / observations
@@ -154,16 +162,25 @@ class JointEnv:
                                                   state.mode)
 
     def critic_obs(self, state):
-        m = state.mode
+        m, xi = state.mode, state.xi
+        extra = [(xi.kp - 1.0) / 0.2, xi.delay[None]] if self.ctrl_dr else []
         return jnp.concatenate([self.tr.critic_obs(self._tr(state)) * (1.0 - m), self.js.critic_obs(self._js(state)) * m,
-                                m[None]])
+                                m[None], *extra])
 
     # ---------------------------------------------------------------- step
     def ctrl(self, state, action):
         """Joint setpoints of the episode's family: the joystick family's (PD-gain scale, action delay) or the tracking
         family's (default pose or reference frame + scale x action)."""
-        return jnp.where(state.mode > 0, self.js.ctrl_state(self._js(state), action),
-                         self.tr.ctrl_of(action, jnp.minimum(state.index, self.n_frames - 1)))
+        f = jnp.minimum(state.index, self.n_frames - 1)
+        u = self.tr.ctrl_of(action, f)
+        if self.ctrl_dr:
+            q = state.dx.qpos[7:]
+            # the setpoint of the last step (its frame is f - 1); at the first step the start frame's setpoint
+            base = self.tr.ref_qpos[f, 7:] if self.tr.cfg.residual_action else self.tr.q0
+            last = jnp.clip(base + self.tr.action_scale * state.prev_a, self.tr.ctrl_lo, self.tr.ctrl_hi)
+            u = jnp.where(state.xi.delay > 0, last, u)
+            u = jnp.clip(q + state.xi.kp * (u - q), self.tr.ctrl_lo, self.tr.ctrl_hi)
+        return jnp.where(state.mode > 0, self.js.ctrl_state(self._js(state), action), u)
 
     def batch_step(self, state, action):
         phys = self.physics[state.index.shape[0]]

@@ -1,0 +1,15 @@
+# Unitree R1: one policy for velocity commands and every LAFAN1 clip (retargeted by scripts/retarget_r1.py). The G1 joint
+# demo's recipe on the R1 with Unitree's R1 gains; differences: the robot, the R1's narrower stance (sep_min) and the
+# elbow angle of its standing pose (arm_elbow), and reference velocities at the body origin.
+# Give the directory of the R1 CSVs with task.tracking.data_dir or $LAFAN1_R1_DIR.
+base = "../demos/joint_joystick_lafan1.toml"
+
+[task]
+robot = "r1"
+
+[task.tracking]
+ref_vel_point = "origin"
+
+[task.joystick.terms]
+sep_min = 0.11
+arm_elbow = [0.87, 0.5, -0.03, 0.5, 0.3]

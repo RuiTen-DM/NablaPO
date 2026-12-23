@@ -46,7 +46,7 @@ Repository = "https://github.com/sailab-ai/NablaPO"
 where = ["src"]
 
 [tool.setuptools.package-data]
-nablapo = ["data/*.toml", "data/*.sha256"]
+nablapo = ["data/*.toml", "data/*.sha256", "tasks/r1/assets/*.xml", "tasks/r1/assets/meshes/*.msh"]
 
 [tool.setuptools.dynamic]
 version = {attr = "nablapo.__version__"}

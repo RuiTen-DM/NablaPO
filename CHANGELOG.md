@@ -4,6 +4,14 @@ All notable changes to this project are listed here. The project follows semanti
 may change the public API (docs/api.md), with a deprecation warning for one minor release first where an alias is
 possible.
 
+## Unreleased
+
+- Unitree R1 (24 joints) for the tracking, joystick and joint tasks: `task.robot = "r1"` (default `"g1"`), the model in
+  `nablapo.tasks.r1`, the retargeting script `scripts/retarget_r1.py`, the configs `configs/r1/` and the sim-to-sim check
+  and controller in `deploy/r1/` (not yet run on a robot).
+- `task.tracking.ctrl_dr` (PD-gain scale and actuation delay in tracking episodes of the joint task) and
+  `task.tracking.push_scale`. Off by default; existing configs are unchanged.
+
 ## 0.1.1
 
 - BONES-SEED motion tracking: `task.dataset = "bones_seed"` with `scripts/download_bones_seed.sh` (the user's own
