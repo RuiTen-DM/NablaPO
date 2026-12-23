@@ -182,14 +182,9 @@ def test_state_machine_and_safety(setup, monkeypatch):
 
 
 def test_robot_layer(setup):
-    """Motor order and remote parsing (no SDK needed)."""
-    import struct
-
+    """Joint and motor order of the robot program (no SDK needed; the remote is in test_r1_robot_io.py)."""
     import robot
+    import robot_io
     assert robot.JOINTS == setup[1]["robot"]["joint_names"]
-    assert len(set(robot.MOTORS)) == 24 and not {14, 20, 21, 27, 28} & set(robot.MOTORS.tolist())
-    raw = bytearray(40)
-    struct.pack_into("<H", raw, 2, 1 << 4 | 1 << 8)
-    struct.pack_into("<5f", raw, 4, 0.1, 0.2, 0.3, 0.0, 0.5)
-    keys, lx, ly, rx, ry = robot.parse_remote(raw)
-    assert keys == {"R2", "A"} and np.allclose([lx, rx, ry, ly], [0.1, 0.2, 0.3, 0.5])
+    assert len(set(robot_io.MOTORS)) == 24 and not {14, 20, 21, 27, 28, robot_io.HEAD} & set(robot_io.MOTORS)
+    assert all(any(j.endswith(k) for k in robot.MOVES) for j in robot.SHORT)
